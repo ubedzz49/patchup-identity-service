@@ -13,6 +13,8 @@ Expert stats count **cases, never minutes**: cases taken, closed, resolved, part
 | `/admin/experts`, `/admin/experts/:id/verify`, `/admin/users`, `/admin/users/:id/status` | admin |
 | `/internal/users/batch`, `/internal/experts/case-taken`, `/internal/experts/case-closed` | services |
 
+v2: families' star ratings (one per expert per case) are averaged on every expert profile. `GET /internal/users/blocked` feeds the gateway's ban check. A case closed for the family's misconduct (`violation`) isn't counted in the expert's success rate.
+
 ## Run
 
 Part of the local stack (see `local-dev`). On its own:

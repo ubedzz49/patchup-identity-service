@@ -20,10 +20,17 @@ export function isFreeCase(casesTakenBefore: number): boolean {
 
 export type Outcome = "resolved" | "partly" | "unresolved" | "party_no_show" | "violation" | "cancelled";
 
-// which counter an outcome moves; no-show and violation closes count as closed but not resolved
+// which counter an outcome moves. A no-show close counts as closed but not resolved. A
+// violation close (the family broke the conduct terms) and a cancellation are left out, so a
+// family's misconduct never lowers the expert's success rate
 export function outcomeColumn(o: Outcome): "resolved" | "partly" | "unresolved" | null {
   if (o === "resolved") return "resolved";
   if (o === "partly") return "partly";
-  if (o === "unresolved" || o === "party_no_show" || o === "violation") return "unresolved";
+  if (o === "unresolved" || o === "party_no_show") return "unresolved";
   return null;
+}
+
+// average to one decimal, null until someone has rated
+export function ratingAverage(sum: number, count: number): number | null {
+  return count > 0 ? Math.round((sum / count) * 10) / 10 : null;
 }

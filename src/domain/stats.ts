@@ -18,7 +18,7 @@ export function isFreeCase(casesTakenBefore: number): boolean {
   return casesTakenBefore < FREE_CASES;
 }
 
-export type Outcome = "resolved" | "partly" | "unresolved" | "party_no_show" | "violation" | "cancelled";
+export type Outcome = "resolved" | "partly" | "unresolved" | "party_no_show" | "violation" | "cancelled" | "expired";
 
 // which counter an outcome moves. A no-show close counts as closed but not resolved. A
 // violation close (the family broke the conduct terms) and a cancellation are left out, so a

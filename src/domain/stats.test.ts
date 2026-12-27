@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFreeCase, outcomeColumn, successRate } from "./stats.js";
+import { isFreeCase, outcomeColumn, ratingAverage, successRate } from "./stats.js";
 
 describe("successRate", () => {
   it("is resolved over closed, rounded", () => {
@@ -23,5 +23,16 @@ describe("outcomeColumn", () => {
     expect(outcomeColumn("partly")).toBe("partly");
     expect(outcomeColumn("party_no_show")).toBe("unresolved");
     expect(outcomeColumn("cancelled")).toBeNull();
+  });
+  it("never counts a family's conduct violation against the expert", () => {
+    expect(outcomeColumn("violation")).toBeNull();
+  });
+});
+
+describe("ratingAverage", () => {
+  it("is one decimal, null before any rating", () => {
+    expect(ratingAverage(0, 0)).toBeNull();
+    expect(ratingAverage(14, 3)).toBe(4.7);
+    expect(ratingAverage(10, 2)).toBe(5);
   });
 });

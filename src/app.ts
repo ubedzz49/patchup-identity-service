@@ -7,7 +7,7 @@ import { internalCall } from "./http/internal-client.js";
 import { inTx } from "./db/pool.js";
 import { otpCode, sha256, signToken, verifyPassword } from "./security.js";
 import { CATEGORIES, EXPERT_ROLES, LANGUAGES, MAX_RATE_PAISE, MIN_RATE_PAISE, RELIGIONS, SCHOLAR_RELIGIONS } from "./domain/catalog.js";
-import { isFreeCase, outcomeColumn, successRate, type Outcome } from "./domain/stats.js";
+import { isFreeCase, outcomeColumn, ratingAverage, successRate, type Outcome } from "./domain/stats.js";
 import { downloadUrl, uploadUrl } from "./s3.js";
 
 const UPLOADS = process.env.UPLOADS_BUCKET ?? "patchup-uploads";
@@ -23,7 +23,8 @@ const EXPERT_SELECT = `
   SELECT u.id, u.name, u.role, u.religion, u.gender, u.created_at, p.bio, p.headline, p.years_experience, p.languages, p.categories,
          p.qualification, p.rate_paise, p.verification, p.rejection_reason, p.submitted_at, p.verified_at,
          COALESCE(s.cases_taken,0) AS cases_taken, COALESCE(s.cases_closed,0) AS cases_closed, COALESCE(s.resolved,0) AS resolved,
-         COALESCE(s.partly,0) AS partly, COALESCE(s.unresolved,0) AS unresolved, COALESCE(s.no_shows,0) AS no_shows
+         COALESCE(s.partly,0) AS partly, COALESCE(s.unresolved,0) AS unresolved, COALESCE(s.no_shows,0) AS no_shows,
+         COALESCE(s.rating_sum,0) AS rating_sum, COALESCE(s.rating_count,0) AS rating_count
   FROM users u JOIN expert_profiles p ON p.user_id = u.id LEFT JOIN expert_stats s ON s.user_id = u.id`;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -45,6 +46,7 @@ function expertView(r: any) {
     freeCasesLeft: Math.max(0, 3 - r.cases_taken),
     verification: r.verification,
     stats: { casesTaken: r.cases_taken, ...counts, successRate: successRate(counts), noShows: r.no_shows },
+    rating: { average: ratingAverage(r.rating_sum, r.rating_count), count: r.rating_count },
     memberSince: r.created_at,
   };
 }
@@ -386,6 +388,27 @@ export function buildApp(db: pg.Pool, redis: Redis) {
     });
     return { ok: true };
   });
+
+  // accounts that must not act any more; the gateway refuses their tokens
+  app.get("/internal/users/blocked", async (req) => {
+    requireInternal(req);
+    const { rows } = await db.query("SELECT id FROM users WHERE status <> 'active'");
+    return { ids: rows.map((r) => r.id) };
+  });
+
+  app.post<{ Body: { expertId: string; caseId: string; stars: number } }>(
+    "/internal/experts/rated",
+    { schema: { body: { type: "object", required: ["expertId", "caseId", "stars"], properties: { expertId: { type: "string" }, caseId: { type: "string" }, stars: { type: "integer", minimum: 1, maximum: 5 } } } } },
+    async (req) => {
+      requireInternal(req);
+      const { expertId, caseId, stars } = req.body;
+      await inTx(db, async (tx) => {
+        const logged = await tx.query("INSERT INTO expert_rating_log (user_id, case_id, stars) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1", [expertId, caseId, stars]);
+        if (logged.rows[0]) await tx.query("UPDATE expert_stats SET rating_sum = rating_sum + $2, rating_count = rating_count + 1 WHERE user_id = $1", [expertId, stars]);
+      });
+      return { ok: true };
+    },
+  );
 
   return app;
 }

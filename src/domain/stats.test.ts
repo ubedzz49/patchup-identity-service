@@ -26,6 +26,8 @@ describe("outcomeColumn", () => {
   });
   it("never counts a family's conduct violation against the expert", () => {
     expect(outcomeColumn("violation")).toBeNull();
+    // time ran out: never counts for or against the panel
+    expect(outcomeColumn("expired")).toBeNull();
   });
 });
 

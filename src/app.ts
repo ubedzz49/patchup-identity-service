@@ -236,7 +236,9 @@ export function buildApp(db: pg.Pool, redis: Redis) {
   );
 
   // ---- experts (browse)
-  app.get<{ Querystring: { role?: string; religion?: string; language?: string; category?: string; sort?: string } }>("/experts", async (req) => {
+  // focus = the kind of case the family is registering: each expert carries their record in it,
+  // and the default order puts the best record in that kind of case first
+  app.get<{ Querystring: { role?: string; religion?: string; language?: string; category?: string; sort?: string; focus?: string } }>("/experts", async (req) => {
     requireCaller(req);
     const q = req.query;
     const where = ["p.verification = 'approved'", "u.status = 'active'"];
@@ -254,8 +256,26 @@ export function buildApp(db: pg.Pool, redis: Redis) {
             ? "p.years_experience DESC"
             : // success first, then experience; experts with no closed case sort after rated ones
               "(CASE WHEN COALESCE(s.cases_closed,0) > 0 THEN s.resolved::float / s.cases_closed ELSE -1 END) DESC, COALESCE(s.cases_closed,0) DESC, p.years_experience DESC";
-    const { rows } = await db.query(`${EXPERT_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT 60`, args);
-    return { experts: rows.map(expertView) };
+    const focus = q.focus && /^[a-z_]{2,40}$/.test(q.focus) ? q.focus : null;
+    if (!focus) {
+      const { rows } = await db.query(`${EXPERT_SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT 60`, args);
+      return { experts: rows.map(expertView) };
+    }
+    const f = `$${args.push(focus)}`;
+    const focusOrder = q.sort ? order : `(CASE WHEN COALESCE(fc.closed,0) > 0 THEN fc.resolved::float / fc.closed ELSE -1 END) DESC, COALESCE(fc.closed,0) DESC, ${order}`;
+    const { rows } = await db.query(
+      `SELECT x.*, COALESCE(fc.taken,0) AS f_taken, COALESCE(fc.closed,0) AS f_closed, COALESCE(fc.resolved,0) AS f_resolved, COALESCE(fc.partly,0) AS f_partly
+       FROM (${EXPERT_SELECT} WHERE ${where.join(" AND ")}) x
+       LEFT JOIN expert_category_stats fc ON fc.user_id = x.id AND fc.category = ${f}
+       ORDER BY ${focusOrder.replace(/\b(p|s|u)\./g, "x.")} LIMIT 60`,
+      args,
+    );
+    return {
+      experts: rows.map((r) => ({
+        ...expertView(r),
+        focus: { category: focus, taken: r.f_taken, closed: r.f_closed, resolved: r.f_resolved, partly: r.f_partly, successRate: successRate({ closed: r.f_closed, resolved: r.f_resolved, partly: r.f_partly, unresolved: 0 }) },
+      })),
+    };
   });
 
   app.get<{ Params: { id: string } }>("/experts/:id", { schema: { params: { type: "object", properties: { id: { type: "string", format: "uuid" } } } } }, async (req) => {

@@ -21,3 +21,10 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD_HASH) {
 const redis = new Redis({ host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT ?? 6379), password: process.env.REDIS_PASSWORD, keyPrefix: "identity:" });
 const app = buildApp(db, redis);
 await app.listen({ host: "0.0.0.0", port: Number(process.env.PORT ?? 4000) });
+
+// settle verification calls nobody resolved, every minute
+setInterval(() => {
+  app
+    .inject({ method: "POST", url: "/internal/verify-calls/sweep", headers: { "x-internal-token": process.env.INTERNAL_SERVICE_TOKEN! } })
+    .catch((err) => logger.warn({ err: err.message }, "verify call sweep failed"));
+}, 60_000).unref();

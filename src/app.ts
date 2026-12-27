@@ -9,6 +9,7 @@ import { otpCode, sha256, signToken, verifyPassword } from "./security.js";
 import { CATEGORIES, EXPERT_ROLES, LANGUAGES, MAX_RATE_PAISE, MIN_RATE_PAISE, RELIGIONS, SCHOLAR_RELIGIONS } from "./domain/catalog.js";
 import { isFreeCase, outcomeColumn, ratingAverage, successRate, type Outcome } from "./domain/stats.js";
 import { downloadUrl, uploadUrl } from "./s3.js";
+import { registerVerifyCalls, verifySummary } from "./verify-calls.js";
 
 const UPLOADS = process.env.UPLOADS_BUCKET ?? "patchup-uploads";
 const OTP_TTL_S = 300;
@@ -161,7 +162,7 @@ export function buildApp(db: pg.Pool, redis: Redis) {
     const c = requireCaller(req, ["psychologist", "scholar"]);
     const { rows } = await db.query(`${EXPERT_SELECT} WHERE u.id = $1`, [c.id]);
     const docs = await db.query("SELECT id, kind, file_name, created_at FROM expert_documents WHERE user_id = $1 ORDER BY created_at", [c.id]);
-    return { expert: { ...expertView(rows[0]), rejectionReason: rows[0].rejection_reason, submittedAt: rows[0].submitted_at }, documents: docs.rows };
+    return { expert: { ...expertView(rows[0]), rejectionReason: rows[0].rejection_reason, submittedAt: rows[0].submitted_at }, documents: docs.rows, verifyCall: await verifySummary(db, c.id) };
   });
 
   app.put<{ Body: { headline: string; bio: string; yearsExperience: number; languages: string[]; categories: string[]; qualification: string; ratePaise: number; religion?: string } }>(
@@ -270,6 +271,7 @@ export function buildApp(db: pg.Pool, redis: Redis) {
   });
 
   // ---- admin
+  registerVerifyCalls(app, db);
   app.get<{ Querystring: { status?: string } }>("/admin/experts", async (req) => {
     requireAdmin(req);
     const status = req.query.status ?? "pending";
@@ -284,7 +286,7 @@ export function buildApp(db: pg.Pool, redis: Redis) {
     const u = await db.query("SELECT phone FROM users WHERE id = $1", [req.params.id]);
     const docs = await db.query("SELECT id, kind, file_name, object_key, created_at FROM expert_documents WHERE user_id = $1 ORDER BY created_at", [req.params.id]);
     const documents = await Promise.all(docs.rows.map(async (d) => ({ id: d.id, kind: d.kind, fileName: d.file_name, createdAt: d.created_at, url: await downloadUrl(UPLOADS, d.object_key) })));
-    return { expert: { ...expertView(rows[0]), phone: u.rows[0].phone, submittedAt: rows[0].submitted_at, rejectionReason: rows[0].rejection_reason }, documents };
+    return { expert: { ...expertView(rows[0]), phone: u.rows[0].phone, submittedAt: rows[0].submitted_at, rejectionReason: rows[0].rejection_reason }, documents, verifyCall: await verifySummary(db, req.params.id) };
   });
 
   app.post<{ Params: { id: string }; Body: { approve: boolean; reason?: string } }>(
@@ -293,6 +295,11 @@ export function buildApp(db: pg.Pool, redis: Redis) {
     async (req) => {
       requireAdmin(req);
       if (!req.body.approve && !req.body.reason?.trim()) throw new HttpError(400, "reason_required", "Say why, so the expert can fix it");
+      // approval needs a held verification call; denial doesn't
+      if (req.body.approve) {
+        const held = await db.query("SELECT 1 FROM verify_calls WHERE expert_id = $1 AND status = 'held' LIMIT 1", [req.params.id]);
+        if (!held.rows[0]) throw new HttpError(409, "call_needed", "Have the verification call before approving");
+      }
       const { rows } = await db.query(
         `UPDATE expert_profiles SET verification = $2, rejection_reason = $3, verified_at = CASE WHEN $2 = 'approved' THEN now() ELSE NULL END
          WHERE user_id = $1 AND verification IN ('pending','approved','rejected') RETURNING user_id`,
